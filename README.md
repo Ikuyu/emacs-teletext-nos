@@ -13,11 +13,20 @@ Read Dutch NOS Teletext pages in Emacs through the `teletext` package.
 
 - Emacs 24.3 or later.
 - The Emacs `teletext` package (version 0.1 or later).
-- The NOS-specific **Bitstream Vera Sans Mono** font.
+- The NOS-specific **Bitstream Vera Sans Mono** font included in this repository (`Android_VeraMono.ttf`).
 
-**Font note:** the regular Bitstream Vera Sans Mono distribution is not sufficient. The NOS font variant must contain the mosaic glyphs in the Private Use Area (U+F020–U+F07F). Install that font in your operating system and restart Emacs before opening Teletext. On macOS, open the font file with Font Book and choose **Install Font**.
+### Font installation
 
-The font is not bundled with this package.
+The regular Bitstream Vera Sans Mono font is not sufficient. This package requires the NOS-specific variant containing the mosaic glyphs in the Private Use Area (U+F020–U+F07F).
+
+The font file is included in this Git repository, but is not installed automatically.
+
+On macOS:
+
+1. Open `Android_VeraMono.ttf` from the repository.
+2. Font Book will open.
+3. Click **Install Font**.
+4. Restart Emacs.
 
 ## Installation
 
@@ -27,14 +36,14 @@ Once the package is available on MELPA, install it with:
 (package-install 'teletext-nos)
 ```
 
-Or with `use-package`:
+Or use `use-package`:
 
 ```elisp
 (use-package teletext-nos
   :after teletext)
 ```
 
-Until the MELPA recipe has been accepted, install directly from GitHub with Quelpa:
+Until the MELPA recipe has been accepted, you can install directly from GitHub with Quelpa:
 
 ```elisp
 (use-package teletext-nos
@@ -47,12 +56,14 @@ Until the MELPA recipe has been accepted, install directly from GitHub with Quel
 
 Start Teletext with:
 
-```
+```text
 M-x teletext
 ```
 
-Then select **NOS** as the network. The provider also registers itself automatically when `teletext-nos` is loaded.
+Then select **NOS** as the network.
+
+The NOS provider registers itself automatically when `teletext-nos` is loaded.
 
 ## License
 
-MIT. See the license notice in `teletext-nos.el`.
+MIT. See `teletext-nos.el` for the license notice.

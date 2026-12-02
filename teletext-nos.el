@@ -1,378 +1,262 @@
-;;; teletext-nos.el --- Teletext provider for the Dutch Broadcasting Foundation NOS -*- lexical-binding: t -*-
-;;
+
+;;; teletext-nos.el --- NOS Teletext provider for Emacs -*- lexical-binding: t; -*-
+
 ;; Package-Requires: ((emacs "24.3") (teletext "0.1"))
-;; Version: 0.1.2
-;; Package-Version: 20230404.3700
+;; Version: 0.3.0
 ;; Keywords: comm help hypermedia
 ;;
-;; This file is not part of GNU Emacs.
+;; Copyright (C) 2023-2026 Edwin H. Jonkvorst.
+;; License: MIT
+
+;;; Commentary:
 ;;
-;; The MIT Licence (MIT)
-;;
-;; Copyright (C) 2023 Edwin H. Jonkvorst.
-;;
-;; Permission is hereby granted, free of charge, to any person obtaining
-;; a copy of this software and associated documentation files (the
-;; "Software"), to deal in the Software without restriction, including
-;; without limitation the rights to use, copy, modify, merge, publish,
-;; distribute, sublicense, and/or sell copies of the Software, and to
-;; permit persons to whom the Software is furnished to do so, subject to
-;; the following conditions:
-;;
-;; The above copyright notice and this permission notice shall be
-;; included in all copies or substantial portions of the Software.
-;;
-;; The Software Is Provided "As Is", Without Warranty Of ANY KIND,
-;; EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-;; MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-;; IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-;; CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-;; TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-;; SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-;;
-;; Note: The NOS Teletekst pages are in Dutch.
+;; NOS provider for the `teletext' package.
+;; Uses the NOS Bitstream Vera Sans Mono font for 2x3 mosaics.
+
+;;; Code:
 
 (require 'url)
-(require 'json)
+(require 'cl-lib)
+(require 'subr-x)
 (require 'teletext)
 
-(defvar teletext-nos--cache (make-hash-table)
-  "Cache for recently retrieved NOS Teletext pages.")
+(defgroup teletext-nos nil
+  "NOS Teletext provider."
+  :group 'teletext)
 
-(defun teletext-nos--page-url (page &optional subpage)
-  "Internal helper to get the URL for a NOS Teletext PAGE."
-  (concat "https://teletekst-data.nos.nl"
-   	  "/json/"
-          (number-to-string page)
-          (when (not (null subpage))
-            (concat "-" (number-to-string subpage)))))
+(defconst teletext-nos--font-family
+  "Bitstream Vera Sans Mono"
+  "Font used for all NOS Teletext characters.")
 
-;; NOS Teletekst uses the following colors.
+(defvar teletext-nos--cache (make-hash-table :test #'equal)
+  "Cache of recently retrieved NOS Teletext pages.")
+
+(defconst teletext-nos--cache-seconds 60
+  "Number of seconds to keep a page in the cache.")
+
 (defconst teletext-nos--colors
-  '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white" "null")
-  "Internal list of NOS Teletekst colors. Background colors have prefix bg-.")
+  ["black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"]
+  "Teletext colour names, indexed by the NOS control code.")
 
-;; NOS Teletekst uses the following html tags.
-(defconst teletext-nos--html-tags
-  '("<span" "\">" "<span>" "</span>")
-  "Internal list of NOS Teletext html tags.")
+(defun teletext-nos--setup-font ()
+  "Set the NOS font for all Teletext faces and mosaic characters."
+  (let ((font (font-spec :family teletext-nos--font-family)))
+    (unless (find-font font)
+      (display-warning
+       'teletext-nos
+       (format "Font not found: %s" teletext-nos--font-family))
+      (error "NOS Teletext font is unavailable: %s"
+             teletext-nos--font-family))
+    ;; Make the NOS font available for all private-use mosaic characters.
+    (set-fontset-font t '(#xF020 . #xF07F) font nil 'prepend)
+    ;; Apply the font to every Teletext face.
+    (dolist (face (face-list))
+      (when (string-prefix-p "teletext--face-" (symbol-name face))
+        (set-face-attribute face nil :family teletext-nos--font-family)))))
 
-;; NOS Teletekst uses the following entities.
-(defconst teletext-nos--entities
-  '(("&quot;"   . "\u0022") ; HTMLspecial
-    ("&amp;"    . "\u0026")
-    ("&apos;"   . "\u0027")
-    ("&lt;"     . "\u003C")
-    ("&gt;"     . "\u003E")
-    ("&AElig;"  . "\u00C6") ; HTMLlat1
-    ("&Aacute;" . "\u00C1")
-    ("&Acirc;"  . "\u00C2")
-    ("&Agrave;" . "\u00C0")
-    ("&Aring;"  . "\u00C5")
-    ("&Atilde;" . "\u00C3")
-    ("&Auml;"   . "\u00C4")
-    ("&Ccedil;" . "\u00C7")
-    ("&ETH;"    . "\u00D0")
-    ("&Eacute;" . "\u00C9")
-    ("&Ecirc;"  . "\u00CA")
-    ("&Egrave;" . "\u00C8")
-    ("&Euml;"   . "\u00CB")
-    ("&Iacute;" . "\u00CD")
-    ("&Icirc;"  . "\u00CD")
-    ("&Igrave;" . "\u00CC")
-    ("&Iuml;"   . "\u00CF")
-    ("&Ntilde;" . "\u00D1")
-    ("&Oacute;" . "\u00D3")
-    ("&Ocirc;"  . "\u00D4")
-    ("&Ograve;" . "\u00D2")
-    ("&Oslash;" . "\u00D8")
-    ("&Otilde;" . "\u00D5")
-    ("&Ouml;"   . "\u00D6")
-    ("&THORN;"  . "\u00DE")
-    ("&Uacute;" . "\u00DA")
-    ("&Ucirc;"  . "\u00DB")
-    ("&Ugrave;" . "\u00D9")
-    ("&Uuml;"   . "\u00DC")
-    ("&Yacute;" . "\u00DD")
-    ("&aacute;" . "\u00E1")
-    ("&acirc;"  . "\u00E2")
-    ("&aelig;"  . "\u00E6")
-    ("&agrave;" . "\u00E1")
-    ("&aring;"  . "\u00E5")
-    ("&atilde;" . "\u00E3")
-    ("&auml;"   . "\u00E4")
-    ("&ccedil;" . "\u00E7")
-    ("&eacute;" . "\u00E9")
-    ("&ecirc;"  . "\u00EA")
-    ("&egrave;" . "\u00E8")
-    ("&eth;"    . "\u0111")
-    ("&euml;"   . "\u00EB")
-    ("&iacute;" . "\u00ED")
-    ("&icirc;"  . "\u00EE")
-    ("&igrave;" . "\u00EC")
-    ("&iuml;"   . "\u00EF")
-    ("&ntilde;" . "\u00F1")
-    ("&oacute;" . "\u00F3")
-    ("&ocirc;"  . "\u00F4")
-    ("&ograve;" . "\u00F2")
-    ("&oslash;" . "\u00F8")
-    ("&otilde;" . "\u00F5")
-    ("&ouml;"   . "\u00F6")
-    ("&szlig;"  . "\u00DF")
-    ("&thorn;"  . "\u00FE")
-    ("&uacute;" . "\u00FA")
-    ("&ucirc;"  . "\u00FB")
-    ("&ugrave;" . "\u00F9")
-    ("&uuml;"   . "\u00FC")
-    ("&yacute;" . "\u00FD")
-    ("&yuml;"   . "\u00FF")
-    ("&#xF020;" . "\uF020") ; continuous block mosaic characters
-    ("&#xF021;" . "\uF021")
-    ("&#xF022;" . "\uF022")
-    ("&#xF023;" . "\uF023")
-    ("&#xF024;" . "\uF024")
-    ("&#xF025;" . "\uF025")
-    ("&#xF026;" . "\uF026")
-    ("&#xF027;" . "\uF027")
-    ("&#xF028;" . "\uF028")
-    ("&#xF029;" . "\uF029")
-    ("&#xF02a;" . "\uF02A")
-    ("&#xF02b;" . "\uF02B")
-    ("&#xF02c;" . "\uF02C")
-    ("&#xF02d;" . "\uF02D")
-    ("&#xF02e;" . "\uF02E")
-    ("&#xF02f;" . "\uF02F")
-    ("&#xF030;" . "\uF030")
-    ("&#xF031;" . "\uF031")
-    ("&#xF032;" . "\uF032")
-    ("&#xF033;" . "\uF033")
-    ("&#xF034;" . "\uF034")
-    ("&#xF035;" . "\uF035")
-    ("&#xF036;" . "\uF036")
-    ("&#xF037;" . "\uF037")
-    ("&#xF038;" . "\uF038")
-    ("&#xF039;" . "\uF039")
-    ("&#xF03a;" . "\uF03A")
-    ("&#xF03b;" . "\uF03B")
-    ("&#xF03c;" . "\uF03C")
-    ("&#xF03d;" . "\uF03D")
-    ("&#xF03e;" . "\uF03E")
-    ("&#xF03f;" . "\uF03F")
-    ("&#xF060;" . "\uF060")
-    ("&#xF061;" . "\uF061")
-    ("&#xF062;" . "\uF062")
-    ("&#xF063;" . "\uF063")
-    ("&#xF064;" . "\uF064")
-    ("&#xF065;" . "\uF065")
-    ("&#xF066;" . "\uF066")
-    ("&#xF067;" . "\uF067")
-    ("&#xF068;" . "\uF068")
-    ("&#xF069;" . "\uF069")
-    ("&#xF06a;" . "\uF06A")
-    ("&#xF06b;" . "\uF06B")
-    ("&#xF06c;" . "\uF06C")
-    ("&#xF06d;" . "\uF06D")
-    ("&#xF06e;" . "\uF06E")
-    ("&#xF06f;" . "\uF06F")
-    ("&#xF070;" . "\uF070")
-    ("&#xF071;" . "\uF071")
-    ("&#xF072;" . "\uF072")
-    ("&#xF073;" . "\uF073")
-    ("&#xF074;" . "\uF074")
-    ("&#xF075;" . "\uF075")
-    ("&#xF076;" . "\uF076")
-    ("&#xF077;" . "\uF077")
-    ("&#xF078;" . "\uF078")
-    ("&#xF079;" . "\uF079")
-    ("&#xF07a;" . "\uF07A")
-    ("&#xF07b;" . "\uF07B")
-    ("&#xF07c;" . "\uF07C")
-    ("&#xF07d;" . "\uF07D")
-    ("&#xF07e;" . "\uF07E")
-    ("&#xF07f;" . "\uF07F"))
-  "Internal list of NOS Teletekst entities.")
+(defun teletext-nos--make-mosaic-table ()
+  "Return a table mapping NOS mosaic codes to the NOS font's PUA glyphs."
+  (let ((table (make-vector 128 ?\s)))
+    ;; NOS codes 0x21-0x3F -> PUA U+F021-U+F03F.
+    (dotimes (i 31)
+      (aset table (+ #x21 i) (+ #xF021 i)))
 
-(defconst teletext-nos--regex
-  (regexp-opt (append           ; regexp-opt takes a list of strings and produces a single regexp which matches any of them
-               (seq-mapcat (lambda (entity) (list (car entity))) teletext-nos--entities)
-               teletext-nos--html-tags
-               teletext-nos--colors))
-  "Internal regular expression to match one NOS Teletekst color or entity.")
+    ;; NOS codes 0x60-0x7F -> PUA U+F060-U+F07F.
+    (dotimes (i 32)
+      (aset table (+ #x60 i) (+ #xF060 i)))
 
-(defun teletext-nos--download-page-json (page &optional subpage)
-  "Internal helper to download the JSON for a NOS Teletekst PAGE."
+    ;; Ordinary printable characters and arrows.
+    (aset table #x40 ?@)
+    (dotimes (i 26)
+      (aset table (+ #x41 i) (+ ?A i)))
+    (aset table #x5b #x2190)
+    (aset table #x5c #x00bd)
+    (aset table #x5d #x2192)
+    (aset table #x5e #x2191)
+    (aset table #x5f ?_)
+    table))
+
+(defconst teletext-nos--mosaic-table
+  (teletext-nos--make-mosaic-table)
+  "Mapping from NOS mosaic character codes to the NOS font's PUA glyphs.")
+
+(defun teletext-nos--page-url (page subpage)
+  "Return the raw NOS endpoint URL for PAGE and SUBPAGE."
+  (format "https://teletekst-data.nos.nl/page/%d-%d" page subpage))
+
+(defun teletext-nos--download-page (page subpage)
+  "Download raw NOS PAGE/SUBPAGE and return its parsed metadata.
+The result is a plist containing :body, :nav, and :cnav."
   (let ((url (teletext-nos--page-url page subpage)))
     (with-temp-buffer
-      (condition-case _
-	  (let ((url-show-status nil))
-	    (url-insert-file-contents url)
-	    (json-read))
-	((file-error)
-	 (message "Teletext page not found")
-	 nil)
-	((json-error end-of-file)
-	 (message "Error decoding teletext page")
-	 nil)))))
+      (let ((url-show-status nil)
+            (url-request-method "GET"))
+        (condition-case err
+            (progn
+              (url-insert-file-contents url)
+              (goto-char (point-min))
+              (let ((nav nil)
+                    (cnav nil)
+                    body)
+                (while (re-search-forward
+                        "^pn=\\([pn][s_]\\)\\([0-9]+-[0-9]+\\)[ \r]*$"
+                        nil t)
+                  (push (cons (intern (match-string 1))
+                              (match-string 2))
+                        nav))
+                (goto-char (point-min))
+                (while (re-search-forward
+                        "^ftl=\\([0-9]+-[0-9]+\\)[ \r]*$"
+                        nil t)
+                  (push (match-string 1) cnav))
+                (goto-char (point-min))
+                (unless (search-forward "<pre>" nil t)
+                  (error "NOS response contains no <pre> body"))
+                (let ((start (point)))
+                  (unless (search-forward "</pre>" nil t)
+                    (error "NOS response contains no closing </pre>"))
+                  (setq body
+                        (buffer-substring-no-properties
+                         start (match-beginning 0))))
+                (unless (= (length body) 1000)
+                  (error "Unexpected NOS body length: %d (expected 1000)"
+                         (length body)))
+                (list :body body
+                      :nav (nreverse nav)
+                      :cnav (nreverse cnav))))
+          (error
+           (message "NOS Teletext download failed: %s"
+                    (error-message-string err))
+           nil))))))
 
-(defun teletext-nos--get-page-json (page &optional subpage force)
-  "Internal helper to get the JSON for a NOS Teletekst PAGE.
+(defun teletext-nos--get-page (page subpage force)
+  "Return cached or downloaded PAGE/SUBPAGE data.
+When FORCE is non-nil, bypass the cache."
+  (let* ((key (cons page subpage))
+         (entry (and (not force)
+                     (gethash key teletext-nos--cache)))
+         (age (and entry
+                   (float-time
+                    (time-subtract (current-time) (car entry))))))
+    (when (and age (> age teletext-nos--cache-seconds))
+      (remhash key teletext-nos--cache)
+      (setq entry nil))
+    (or (cdr entry)
+        (let ((data (teletext-nos--download-page page subpage)))
+          (when data
+            (puthash key (cons (current-time) data)
+                     teletext-nos--cache))
+          data))))
 
-Previously visited pages are cached in `teletext-nos--cache`.
-This function retrieves the page from cache unless the cache is
-stale or FORCE is non-nil. A newly downloaded page is put in
-cache."
-  (let ((cached (unless force (gethash page teletext-nos--cache))))
-    (when cached
-      (let* ((timestamp (nth 0 cached))
-	     (age (truncate (time-to-seconds (time-since timestamp)))))
-	(when (> age 60)
-	  (remhash page teletext-nos--cache)
-	  (setq cached nil))))
-    (or (and cached (nth 1 cached))
-	(let ((json (teletext-nos--download-page-json page subpage)))
-	  (puthash page (list (current-time) json) teletext-nos--cache)
-	  json))))
+(defun teletext-nos--subpage-count (body)
+  "Guess the total number of subpages displayed in BODY.
+Return 1 if no page counter can be found."
+  (if (string-match "\\([0-9]\\)/\\([0-9]\\)" body)
+      (max 1 (string-to-number (match-string 2 body)))
+    1))
 
-(defun teletext-nos--parse-html ()
-  "Internal helper to parse the html from a NOS Teletekst PAGE."
-  (let ((tag-region-start nil)
-        (tag-region-end nil)
-        (text-region-start nil)
-        (foreground-color nil)
-        (background-color nil)
-        (expression nil))
-    (while (not (eobp))
-      (while (not (eolp))
-
-        ;; search for <span, ">, </span>, continuous block mosaic character or html entity
-        (cond ((re-search-forward teletext-nos--regex nil t)
-               (setq expression (match-string 0))
-               (cond ((assoc expression teletext-nos--entities) ; continuous block mosaic character or html entity
-                      (replace-match (cdr (assoc expression teletext-nos--entities))))
-                     ((member expression teletext-nos--html-tags) ; <span, "> <span> or </span>
-                       (cond ((or (equal expression "<span>") (equal expression "<span"))
-                              (cond ((equal expression "<span>")
-                                     (replace-match "")
-                                     (setq text-region-start (point))
-                                     (setq foreground-color "white"))      ; reset foreground color, but keep using the last found background color
-                                    (t (setq tag-region-start (match-beginning 0)) ; beginning of <span
-                                       (search-forward "\">" nil t)
-                                       (setq tag-region-end (match-end 0)) ; we are now between <span .. ">
-                                       ;; reset foreground color, but keep using the last found background color
-                                       (setq foreground-color "white")
-                                       (goto-char (- (point) 1))
-
-                                       ;; search for a color
-                                       (cond ((re-search-backward teletext-nos--regex nil t) ; TODO do not search further back than nescessary, so use tag-region-start?
-                                              (setq expression (match-string 0))
-                                              (cond ((equal "bg-" (buffer-substring (- (match-beginning 0) 3) (match-beginning 0)))
-                                                     (setq background-color expression)
-                                                     (when (re-search-backward teletext-nos--regex nil t) ; TODO do not search further back than nescessary, so use tag-region-start?
-                                                       (setq expression (match-string 0))
-                                                       (when (member expression teletext-nos--colors)
-                                                         (setq foreground-color (match-string 0)))))
-                                                    (t (setq foreground-color expression))))
-                                             (t nil)) ; use default/last used colors
-                                       (setq text-region-start tag-region-start)
-                                       (delete-region tag-region-start tag-region-end)))) ; delete <span ..>
-                             ((equal expression "</span>")
-                              (replace-match "")
-                              (teletext-put-color background-color foreground-color text-region-start (point))
-                              ;;(setq foreground-color "white")
-                              (setq background-color nil)
-                              (let ((position (point)))
-                                (while (not (equal position text-region-start)) ; search for any links
-                                  (cond ((search-backward "<a" nil t)
-                                         (setq tag-region-start (match-beginning 0))
-                                         (re-search-forward teletext-nos--regex nil t) ; search for a color
-                                         (setq foreground-color (match-string 0))
-                                         (when (equal foreground-color "null")
-                                           (setq foreground-color "white"))
-                                         (search-forward "\">" nil t)
-                                         (delete-region tag-region-start (match-end 0))
-                                         (search-forward "</a>" nil t)
-                                         (replace-match "")
-                                         (teletext-put-color background-color foreground-color text-region-start (point)))
-                                        (t (setq position text-region-start)))) ))
-                             (t nil)))
-                     (t nil)))
-              (t goto-char (end-of-line))))
-      (forward-line)))) ; move the point one line forward or place it at the end of the buffer
-
-(defun teletext-nos--insert-from-json (parsed-json page subpage)
-  "Internal helper to insert the contents of a NOS Teletekst PAGE.
-
-SUBPAGE is the subpage (1..n) of that page. PARSED-JSON is an
-Emacs Lisp representation of the JSON response corresponding to
-PAGE from the NOS Teletekst data."
-  (let* (
-         (json (cond ((null parsed-json) ; if  no data/empty page (re)load the homepage
-                      (teletext-nos--get-page-json 100))
-                     ((null subpage)
-                      parsed-json)
-                     ((teletext-nos--get-page-json page subpage 'FORCE))))
-         (page-number page)
-         (next-page (cdr (assoc 'nextPage json)))
-         (previous-page (cdr (assoc 'prevPage json)))
-         (next-subpage (cdr (assoc 'nextSubPage json)))
-         (previous-subpage (cdr (assoc 'prevSubPage json)))
-         (subpages nil)
-         (content (cdr (assoc 'content json)))
-         (position (point)))
-
-    (insert content)
-
-    ;; find the total number of subpages
-    (goto-char position)
-    (if (equal page-number 100)
-        (setq subpages 3) ; assuming there page 100 will always have 3 subpages
-      (forward-line 7)
-      (when (re-search-backward "[0-9]/[0-9]" nil t)
-        (setq subpages (string-to-number (substring (match-string 0) 2 3))))
-      (goto-char position))
-
-    ;; parse html
-    (teletext-nos--parse-html)
-
-    ;; return header
-    (list (cons 'page page-number)
-          (cons 'subpage (cond ((and (string="" previous-subpage) (string="" next-subpage)) 1)    ; there are no subpases
-                               (t subpage)))
-          (cons 'subpages (if (null subpages)
-                              1
-                            subpages))
-          (cons 'prev-page (string-to-number previous-page))
-          (cons 'next-page (if (equal page-number 899)
-                              100
-                             (string-to-number next-page)))
-	  (cons 'network-heading "NOS TELETEKST")
-	  (cons 'network-page-text "Pagina:")
-   	  (cons 'network-time-format "{dd}.{mm}. {HH}:{MM}"))))
+(defun teletext-nos--insert-body (body)
+  "Insert the 1000-character raw Teletext BODY with colours and mosaics.
+Each control character occupies one screen cell."
+  (let ((foreground "white")
+        (background "black")
+        (mosaic nil)
+        (run-start (point))
+        (run-foreground "white")
+        (run-background "black"))
+    (cl-labels
+        ((flush-run ()
+           (when (< run-start (point))
+             (teletext-put-color run-background run-foreground
+                                 run-start (point)))
+           (setq run-start (point)
+                 run-foreground foreground
+                 run-background background))
+         (emit-cell (character)
+           (insert (char-to-string character))))
+      (dotimes (index (length body))
+        (when (and (> index 0) (= (% index 40) 0))
+          (flush-run)
+          (insert "\n")
+          (setq foreground "white"
+                background "black"
+                mosaic nil
+                run-start (point)
+                run-foreground foreground
+                run-background background))
+        (let ((code (aref body index)))
+          (if (< code 32)
+              (progn
+                (flush-run)
+                (cond
+                 ;; Alpha colours: 0x00-0x07.
+                 ((<= code 7)
+                  (setq foreground (aref teletext-nos--colors code)
+                        mosaic nil))
+                 ;; Mosaic colours: 0x10-0x17.
+                 ((and (>= code 16) (<= code 23))
+                  (setq foreground
+                        (aref teletext-nos--colors (- code 16))
+                        mosaic t))
+                 ;; Black new background.
+                 ((= code 28)
+                  (setq background "black"))
+                 ;; New background takes current foreground.
+                 ((= code 29)
+                  (setq background foreground)))
+                ;; The control character occupies one blank cell.
+                (setq run-foreground foreground
+                      run-background background)
+                (emit-cell ?\s))
+            (emit-cell
+             (cond
+              ((and mosaic (< code (length teletext-nos--mosaic-table)))
+               (aref teletext-nos--mosaic-table code))
+              ((= code #x7f) #xF07F)
+              (t code))))))
+      (flush-run)
+      (insert "\n"))))
 
 (defun teletext-nos--page (network page subpage force)
-  "Internal helper to insert the contents of NOS Teletekst PAGE/SUBPAGE.
-
-NETWORK must be \"NOS\"."
+  "Insert NOS PAGE/SUBPAGE into the current Teletext buffer.
+NETWORK must be the string \"NOS\"."
   (cl-assert (equal network "NOS"))
-  ;; check if required font is installed
-  (if (not (find-font (font-spec :name "Bitstream Vera Sans Mono")))
-      (user-error  "Error font not found Bitstream Vera Sans Mono")
-    (progn
-      (setq buffer-face-mode-face '(:family "Bitstream Vera Sans Mono" :height 190))
-      (buffer-face-mode)))
-  ;; load and insert page
-  (setq-local line-spacing nil)
-  (teletext-nos--insert-from-json
-   (teletext-nos--get-page-json page subpage force) ; the first time page 100 is requested
-   page subpage))
+  (let ((data (teletext-nos--get-page page subpage force)))
+    (unless data
+      (user-error "Unable to retrieve NOS Teletext page %d-%d"
+                  page subpage))
+    (setq-local line-spacing nil)
+    (teletext-nos--setup-font)
+    (teletext-nos--insert-body (plist-get data :body))
+    (let* ((nav (plist-get data :nav))
+           (previous-page (cdr (assoc 'p_ nav)))
+           (next-page (cdr (assoc 'n_ nav)))
+           (previous-subpage (cdr (assoc 'ps nav)))
+           (next-subpage (cdr (assoc 'ns nav)))
+           (subpages (teletext-nos--subpage-count
+                      (plist-get data :body))))
+      (when (or previous-subpage next-subpage)
+        (setq subpages (max 2 subpages)))
+      (list
+       (cons 'page page)
+       (cons 'subpage subpage)
+       (cons 'subpages subpages)
+       (cons 'prev-page (and previous-page
+                             (string-to-number previous-page)))
+       (cons 'next-page (and next-page
+                             (string-to-number next-page)))
+       (cons 'network-heading "NOS TELETEKST")
+       (cons 'network-page-text "Pagina:")
+       (cons 'network-time-format "{dd}.{mm}. {HH}:{MM}")))))
 
 (defun teletext-nos--networks ()
-  "Internal helper to get the NOS Teletekst network list."
+  "Return the list of networks provided by this package."
   '("NOS"))
 
 ;;;###autoload
 (defun teletext-nos-provide ()
-  "Add NOS to the Teletext network list."
+  "Register NOS as a network with the `teletext' package."
+  (interactive)
   (teletext-provide
    'teletext-nos
    :networks #'teletext-nos--networks
