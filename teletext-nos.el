@@ -5,7 +5,9 @@
 ;; Version: 0.3.0
 ;; Keywords: comm help hypermedia
 ;;
+;; Author: Edwin H. Jonkvorst <hetlevenkronen@gmail.com>
 ;; Copyright (C) 2023-2026 Edwin H. Jonkvorst.
+;; Assisted-by: ChatGPT:GPT-6
 ;; License: MIT
 
 ;;; Commentary:
