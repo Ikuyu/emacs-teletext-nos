@@ -1,8 +1,9 @@
+ 
+;;; teletext-nos.el --- NOS Teletext provider -*- lexical-binding: t; -*-
 
-;;; teletext-nos.el --- NOS Teletext provider for Emacs -*- lexical-binding: t; -*-
-
-;; Package-Requires: ((emacs "24.3") (teletext "0.1"))
+;; Package-Requires: ((emacs "24.4") (teletext "0.1"))
 ;; Version: 0.3.0
+;; URL: https://github.com/Ikuyu/emacs-teletext-nos
 ;; Keywords: comm help hypermedia
 ;;
 ;; Author: Edwin H. Jonkvorst <hetlevenkronen@gmail.com>
